@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="es-MX">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Brinco Estelar</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Silkscreen:wght@400;700&family=Rubik:wght@400;600;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/estilos.css">
+</head>
+<body>
+<header>
+<h1>Brinco Estelar</h1>
+<p>Pilotas la nave. Arriba, Pipo recorre su nivel y te lanza de todo. Aguanta los 2 minutos hasta que llegue a la torre.</p>
+</header>
+<main>
+<div>
+<div class="screen" id="screen">
+<canvas id="game" width="480" height="800" tabindex="0" aria-label="Pantalla del juego"></canvas>
+<div id="ov">
+<h2 id="ovT">Brinco Estelar</h2>
+<p id="ovP">Mueve la nave con W A S D. Atrapa monedas y úsalas con 1, 2 y 3. Espacio lanza cohetes.</p>
+<div id="ovR"><p style="margin-bottom:6px">Empezar en ronda</p><div class="rounds" id="rounds"></div></div>
+<button class="go" id="play">Jugar</button>
+<p>Haz clic en Jugar o presiona Enter</p>
+<p id="hi"></p>
+</div>
+<div id="hg" hidden>
+<h2>Hangar</h2>
+<p id="hgInfo"></p>
+<label>Formación <select id="hgForm"></select></label>
+<div id="hgList" style="display:grid;gap:8px"></div>
+<p id="hgInv"></p>
+<button class="go" id="hgGo">Continuar</button>
+</div>
+</div>
+<div class="pad" aria-label="Botones táctiles">
+<button class="v" id="b1">1 · V</button><button class="a" id="b2">2 · A</button><button class="r" id="b3">3 · R</button><button id="b5" aria-label="Pausa">II</button>
+</div>
+</div>
+<aside>
+<div><h3>Controles</h3><ul>
+<li><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> mover la nave (también flechas)</li>
+<li>Disparo normal automático</li>
+<li><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> usar poder V, A o R</li>
+<li><kbd>Espacio</kbd> lanzar cohete. Abajo ves cuántos te quedan</li>
+<li><kbd>P</kbd> pausa · <kbd>M</kbd> sonido</li>
+<li>En pantalla táctil: arrastra el dedo para mover</li>
+</ul></div>
+<div><h3>Poderes</h3><ul>
+<li><span class="sw" style="background:#3ee07a"></span><b>V</b> robot que gira alrededor de tus naves y repara su vida</li>
+<li><span class="sw" style="background:#3aa0ff"></span><b>A</b> escudo de 3 impactos; se desgasta con cada golpe</li>
+<li><span class="sw" style="background:#ff4a4a"></span><b>R</b> 5 cohetes con explosión de zona; rompen bloques. Guardas 1 y lo usas cuando se acaban tus cohetes</li>
+<li><span class="sw" style="background:#ffd23a"></span><b>Cometa</b> nave amarilla, más rápida y con más disparo, 30 s</li>
+<li><span class="sw" style="background:#d6336c"></span><b>Baya titán</b> naves grandes; su disparo rompe bloques</li>
+</ul></div>
+<div><h3>Drones</h3><ul>
+<li>A veces cruza un orbe enemigo. Tus disparos rebotan en él: solo cae con un cohete</li>
+<li>Al caer vuela hacia tu nave y se une como dron aliado. Máximo 8</li>
+<li>Tus drones se guardan en este navegador aunque pierdas</li>
+<li>Al final de cada ronda, en el hangar, equipas accesorios, eliges formación y evolucionas un dron a Iris (2 accesorios)</li>
+</ul></div>
+<div><h3>Peligros</h3><ul>
+<li>Los bloques del piso que caen destruyen tus naves, aunque tengas escudo</li>
+<li>Pipo pisa caracolones y te lanza sus conchas, y también te avienta alienígenas</li>
+<li>El Comandante usa un rayo para capturar tu nave. Derríbalo y la recuperas como nave doble</li>
+<li>Cada 5 rondas hay ronda de jefe; la 11, 21, 31… es pelea completa contra Pipo</li>
+</ul></div>
+<small>Todas las reglas y números están en el archivo js/config.js.</small>
+</aside>
+</main>
+<script src="js/config.js"></script>
+<script src="js/registros.js"></script>
+<script src="js/juego.js"></script>
+</body>
+</html>
