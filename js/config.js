@@ -115,7 +115,7 @@ const CONFIG = {
   drops: {
     table: [
       { item: 'coinV', w: 22 }, { item: 'coinA', w: 22 }, { item: 'coinR', w: 22 },
-      { item: 'star', w: 10 }, { item: 'berry', w: 12 }, { item: 'acc', w: 5 }, { item: null, w: 12 },
+      { item: 'star', w: 10 }, { item: 'berry', w: 12 }, { item: 'acc', w: 5 }, { item: 'prisma', w: 1 }, { item: null, w: 12 },
     ],
     fallSpeed: 110,
   },
@@ -137,6 +137,32 @@ const CONFIG = {
 
   score: { item: 100, roundClear: 1000 },
 
+  // Racha: enemigos derribados seguidos sin recibir daño suben el multiplicador de puntos
+  streak: { steps: [10, 25, 45], mults: [2, 3, 4] },   // con 10 derribos ×2, 25 ×3, 45 ×4
+
+  // Monedas de la tienda (la tienda está pendiente). No son las monedas V, A y R de poderes.
+  // Astros: moneda común. Prismas: moneda exclusiva para equipo y mejoras premium.
+  money: {
+    astros:  { name: 'Astros',  color: '#ffe9a0',
+               roundClear: 10, boss5: 40, jefe: 100,   // al ganar la ronda o vencer al jefe
+               dropChance: 0.12, dropValue: 3,         // probabilidad de que un alien derribado suelte un astro
+               bossRoundMult: 2 },                     // las misiones pagan el doble en rondas de jefe
+    prismas: { name: 'Prismas', color: '#ff7ce0',
+               boss5: 1, jefe: 3,                      // al vencer al jefe
+               everyMissions: 5,                       // 1 prisma por cada 5 misiones cumplidas
+               orbeFull: 1,                            // derribar un orbe cuando ya tienes 8 drones
+               crateWeight: 1 },                       // peso en la tabla de cajas (muy raro)
+  },
+
+  // Chatarra: se junta al derribar cosas y compra mejoras permanentes en el hangar
+  scrap: { alien: 1, comandante: 3, tile: 2, boss: 25, roundClear: 5 },
+
+  // Eventos de ronda: cambian la nave, tus disparos y la física
+  events: { from: 3, chance: 0.4 },   // desde la ronda 3, 40% de probabilidad por ronda
+
+  // Tienda (pendiente). Lo comprado se guarda; por ahora nada se puede comprar.
+  shop: { open: false, doubleTapMs: 300, doubleTapDist: 50 },
+
   // Orbe enemigo: solo cae con un cohete y se vuelve dron aliado
   orbe: { firstDelay: 15, every: [20, 40], speed: 90, wave: 40, r: 10, fallTime: 1.3, pts: 500 },
 
@@ -146,6 +172,7 @@ const CONFIG = {
     evolveRounds: 3,        // rondas con el jugador para poder evolucionar a Iris
     accessoryPerRound: 1,   // accesorios que ganas al superar una ronda (si tienes drones)
     follow: 8,              // qué tan rápido siguen su lugar en la formación
+    bonusMin: 2,            // drones necesarios para activar el bono de formación
     laser:  { every: 0.6, damage: 0.5 },
     escudo: { charges: 3, radius: 16 },   // golpes que bloquea por ronda
     iman:   { radius: 130, pull: 220 },
@@ -167,16 +194,38 @@ const ACCESSORIES = {
   pulso:  { name: 'Pulso',  color: '#3ee07a' },
 };
 // Formaciones: posición de cada dron respecto a la nave
+// Bono de cada formación con su costo. Cada valor es el máximo, con 8 drones.
+// El bono crece con tus drones (un Iris cuenta 1.5) y se activa desde 2 drones.
+//   fire: cadencia de disparo · armor: menos daño recibido · speed: velocidad de la nave
+//   pickup: alcance para recoger · score: puntos extra · tileDmg: daño de tu disparo normal a bloques
+//   rocket: radio de los cohetes · heal: curación del robot V · blockEvery: cada dron bloquea 1 disparo cada N s
+// Un valor negativo es el costo.
 const FORMATIONS = {
   // Escuadra: tu dibujo. 1 atrás al centro; con 2 se abren atrás (1 izquierda, 2 derecha);
   // 3 justo detrás de la cola; 4 al fondo; 5 y 6 a los lados; 7 y 8 en las puntas.
-  escuadra: { name: 'Escuadra', pos(i, n) {
-    if (n === 1) return { x: 0, y: 36 };
-    const P = [[-10, 36], [10, 36], [0, 22], [0, 50], [26, 4], [-26, 4], [44, 4], [-44, 4]];
-    const q = P[i] || [0, 36]; return { x: q[0], y: q[1] };
-  } },
-  orbita:  { name: 'Órbita',   pos(i, n, t) { const a = t * 1.6 + i / n * 6.283; return { x: Math.cos(a) * 44, y: Math.sin(a) * 32 }; } },
-  ala:     { name: 'Ala en V', pos(i) { const sd = i % 2 ? 1 : -1, k = Math.floor(i / 2) + 1; return { x: sd * k * 22, y: k * 16 }; } },
-  linea:   { name: 'Línea',    pos(i) { const sd = i % 2 ? 1 : -1, k = Math.floor(i / 2) + 1; return { x: sd * (16 + k * 20), y: 4 }; } },
-  escolta: { name: 'Escolta',  pos(i, n) { const a = -Math.PI / 2 + (i - (n - 1) / 2) * 0.38; return { x: Math.cos(a) * 54, y: Math.sin(a) * 48 }; } },
+  escuadra: { name: 'Escuadra', desc: 'Equilibrada: más cadencia y menos daño recibido, sin costo',
+    bonus: { fire: 0.10, armor: 0.10 },
+    pos(i, n) {
+      if (n === 1) return { x: 0, y: 36 };
+      const P = [[-10, 36], [10, 36], [0, 22], [0, 50], [26, 4], [-26, 4], [44, 4], [-44, 4]];
+      const q = P[i] || [0, 36]; return { x: q[0], y: q[1] };
+    } },
+  ala: { name: 'Ala en V', desc: 'Ataque: mucha más cadencia, pero recibes más daño',
+    bonus: { fire: 0.25, armor: -0.15 },
+    pos(i) { const sd = i % 2 ? 1 : -1, k = Math.floor(i / 2) + 1; return { x: sd * k * 22, y: k * 16 }; } },
+  orbita: { name: 'Órbita', desc: 'Defensa: cada dron bloquea disparos, pero te mueves más lento',
+    bonus: { blockEvery: 8, speed: -0.10 },
+    pos(i, n, t) { const a = t * 1.6 + i / n * 6.283; return { x: Math.cos(a) * 44, y: Math.sin(a) * 32 }; } },
+  linea: { name: 'Línea', desc: 'Botín: recoges desde más lejos y ganas más puntos, pero disparas más lento',
+    bonus: { pickup: 0.5, score: 0.10, fire: -0.10 },
+    pos(i) { const sd = i % 2 ? 1 : -1, k = Math.floor(i / 2) + 1; return { x: sd * (16 + k * 20), y: 4 }; } },
+  escolta: { name: 'Escolta', desc: 'Rompebloques: tu disparo normal daña bloques, pero te mueves más lento',
+    bonus: { tileDmg: 0.34, speed: -0.15 },
+    pos(i, n) { const a = -Math.PI / 2 + (i - (n - 1) / 2) * 0.38; return { x: Math.cos(a) * 54, y: Math.sin(a) * 48 }; } },
+  cometa: { name: 'Cometa', desc: 'Velocidad: te mueves más rápido, pero disparas más lento',
+    bonus: { speed: 0.25, fire: -0.10 },
+    pos(i, n, t) { return { x: Math.sin(t * 4 - i * 0.7) * (3 + i * 2), y: 22 + i * 10 }; } },
+  anillo: { name: 'Anillo', desc: 'Cohetes: explosiones más grandes, pero el robot V cura menos',
+    bonus: { rocket: 0.30, heal: -0.25 },
+    pos(i, n, t) { const a = t * 0.6 + i / n * 6.283; return { x: Math.cos(a) * 30, y: Math.sin(a) * 26 }; } },
 };

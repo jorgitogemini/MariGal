@@ -27,8 +27,19 @@ Luego abre `http://localhost:8000`.
 | Espacio | Lanzar cohete |
 | P o Esc | Pausa |
 | M | Silenciar |
+| Doble toque (pantalla táctil) | Lanzar cohete. Viene apagado: se compra en la tienda, que abre próximamente |
 
 El disparo normal es automático. Para dispararlo con una tecla, cambia `autoFire` a `false` en `js/config.js`; la tecla es J.
+
+## Sistemas del juego
+
+- **Drones aliados:** derriba con un cohete el orbe redondo y se une a tu nave como dron. Puedes tener hasta 8, y un Dron evoluciona a Iris (2 accesorios en vez de 1).
+- **Formaciones:** eliges una por ronda en el hangar. Cada una da un bono con un costo, y el bono crece con más drones.
+- **Misiones:** cada ronda trae una de 10 misiones. Al cumplirla ganas Astros.
+- **Racha:** derribar enemigos seguidos sin recibir daño multiplica tus puntos ×2, ×3 o ×4.
+- **Chatarra:** la juntas al derribar cosas y la gastas en el hangar en 5 mejoras permanentes.
+- **Eventos de ronda:** desde la ronda 3 puede tocar viento solar, gravedad pesada, ingravidez o tormenta de iones. Cambian tu nave, tus disparos y la física.
+- **Monedas de la tienda:** Astros (común) y Prismas (exclusiva, para lo premium). Son distintas de las monedas V, A y R de los poderes. La tienda abre próximamente.
 
 ## Archivos
 
@@ -37,7 +48,7 @@ El disparo normal es automático. Para dispararlo con una tecla, cambia `autoFir
 | `index.html` | La página, la pantalla de inicio, el hangar y la guía lateral |
 | `css/estilos.css` | Estilos de la página |
 | `js/config.js` | Todas las reglas numéricas, controles, clases de dron, accesorios y formaciones |
-| `js/registros.js` | Objetos que caen, poderes de color y poderes del héroe |
+| `js/registros.js` | Objetos que caen, poderes, misiones, mejoras, eventos y artículos de la tienda |
 | `js/juego.js` | Lógica, dibujo, sonido y pantallas |
 
 ## Dónde cambiar las reglas
@@ -51,10 +62,15 @@ Casi todo se ajusta en `js/config.js` sin tocar la lógica:
 - `aliens`, `hero`, `tiles`: enemigos, héroe y bloques que caen.
 - `drops`: probabilidad de cada objeto que suelta un bloque.
 - `orbe` y `drones`: el orbe enemigo y los drones aliados.
+- `streak`: pasos y multiplicadores de la racha.
+- `money`: cómo se ganan los Astros y los Prismas.
+- `scrap`: cuánta chatarra da cada cosa.
+- `events`: desde qué ronda y con qué probabilidad hay eventos.
+- `shop`: ajustes de la tienda y del doble toque.
 - `DRONE_CLASSES`, `ACCESSORIES`, `FORMATIONS`: clases de dron (Dron e Iris), accesorios y formaciones.
 
-Para agregar un objeto o un poder nuevo, agrega una entrada en `js/registros.js`.
+Para agregar un objeto, poder, misión, mejora, evento o artículo de tienda, agrega una entrada en `js/registros.js` (`ITEMS`, `COLOR_POWERS`, `MISSIONS`, `UPGRADES`, `EVENTS`, `SHOP_ITEMS`).
 
 ## Guardado
 
-El récord y el hangar (drones, accesorios y formación) se guardan en el navegador con `localStorage`. Se conservan aunque pierdas la partida.
+El récord y el hangar (drones, accesorios, formación, Astros, Prismas, chatarra, mejoras y compras) se guardan en el navegador con `localStorage`. Se conservan aunque pierdas la partida.

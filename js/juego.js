@@ -21,7 +21,9 @@ function weighted(list) { let s = 0; for (const o of list) s += o.w; let r = Mat
 const SAVE_KEY = 'brinco-hangar';
 function loadHangar() {
   const inv = {}; for (const k in ACCESSORIES) inv[k] = 0;
-  const hg = { drones: [], inv, formation: 'escuadra' };
+  const ups = {}; for (const k in UPGRADES) ups[k] = 0;
+  const owned = {}; for (const k in SHOP_ITEMS) owned[k] = false;
+  const hg = { drones: [], inv, formation: 'escuadra', astros: 0, prismas: 0, missionsDone: 0, scrap: 0, ups, owned };
   let d = null; try { d = JSON.parse(localStorage.getItem(SAVE_KEY) || 'null'); } catch (e) {}
   if (d && typeof d === 'object') {
     if (Array.isArray(d.drones)) hg.drones = d.drones.filter(x => x && DRONE_CLASSES[x.cls]).slice(0, CONFIG.drones.max).map(x => {
@@ -31,11 +33,15 @@ function loadHangar() {
     });
     if (d.inv) for (const k in inv) inv[k] = Math.max(0, Math.floor(+d.inv[k] || 0));
     if (FORMATIONS[d.formation]) hg.formation = d.formation;
+    for (const k of ['astros', 'prismas', 'missionsDone']) hg[k] = Math.max(0, Math.floor(+d[k] || 0));
+    hg.scrap = Math.max(0, Math.floor(+d.scrap || 0));
+    if (d.ups) for (const k in ups) ups[k] = clamp(Math.floor(+d.ups[k] || 0), 0, UPGRADES[k].costs.length);
+    if (d.owned) for (const k in owned) owned[k] = d.owned[k] === true;
   }
   return hg;
 }
 function saveHangar() {
-  try { localStorage.setItem(SAVE_KEY, JSON.stringify({ drones: HG.drones.map(d => ({ cls: d.cls, items: d.items, rounds: d.rounds })), inv: HG.inv, formation: HG.formation })); } catch (e) {}
+  try { localStorage.setItem(SAVE_KEY, JSON.stringify({ drones: HG.drones.map(d => ({ cls: d.cls, items: d.items, rounds: d.rounds })), inv: HG.inv, formation: HG.formation, astros: HG.astros, prismas: HG.prismas, missionsDone: HG.missionsDone, scrap: HG.scrap, ups: HG.ups, owned: HG.owned })); } catch (e) {}
 }
 const HG = loadHangar();
 
@@ -70,7 +76,13 @@ let hasFocus = true;
 addEventListener('focus', () => { hasFocus = true; });
 let pointer = null;
 function toLogical(e) { const r = cv.getBoundingClientRect(); return { x: (e.clientX - r.left) / r.width * W, y: (e.clientY - r.top) / r.height * H }; }
-cv.addEventListener('pointerdown', e => { cv.focus(); hasFocus = true; if (e.pointerType === 'mouse') return; pointer = toLogical(e); try { cv.setPointerCapture(e.pointerId); } catch (_) {} });
+let lastTap = null;
+cv.addEventListener('pointerdown', e => { cv.focus(); hasFocus = true; if (e.pointerType === 'mouse') return;
+  const q = toLogical(e), now = performance.now();
+  // Cohete con doble toque: solo si se compró en la tienda
+  if (HG.owned.dobleToque && lastTap && now - lastTap.t < CONFIG.shop.doubleTapMs && d2(q.x, q.y, lastTap.x, lastTap.y) < CONFIG.shop.doubleTapDist ** 2) { tap('rocket'); lastTap = null; }
+  else lastTap = { t: now, x: q.x, y: q.y };
+  pointer = q; try { cv.setPointerCapture(e.pointerId); } catch (_) {} });
 cv.addEventListener('pointermove', e => { if (pointer) pointer = toLogical(e); });
 const endPtr = () => { pointer = null; };
 cv.addEventListener('pointerup', endPtr); cv.addEventListener('pointercancel', endPtr);
@@ -85,7 +97,7 @@ function roundType(n) {
   if (n % R.bossEvery === 0) return 'boss5';
   return 'normal';
 }
-function newShip(off = 0) { return { off, hp: CONFIG.ship.hp, alive: true, flash: 0 }; }
+function newShip(off = 0) { return { off, hp: maxHp(), alive: true, flash: 0 }; }
 function newPlayer() {
   return { x: W / 2, y: CONFIG.ship.startY, ships: [newShip()], fireT: 0, rocketT: 0,
     bigT: 0, starT: 0, inv: { V: 0, A: 0, R: 0 }, order: [], robotT: 0, robotA: 0,
@@ -97,7 +109,8 @@ function newGame(start) {
   G = { score: 0, hi: hiv, lives: CONFIG.ship.lives, nextLife: CONFIG.ship.extraLifeEvery,
     p: newPlayer(), t: 0, paused: false, over: false, overT: 0,
     stars: Array.from({ length: 90 }, () => ({ x: Math.random() * W, y: BAND + Math.random() * (H - BAND), s: rand(20, 120), b: rand(0.3, 1) })),
-    parts: [], texts: [], booms: [], banner: null };
+    parts: [], texts: [], booms: [], banner: null, streak: 0, lifePts: 0 };
+  G.p.inv.V = Math.min(CONFIG.powers.stack.V, G.p.inv.V + HG.ups.bodega);
   startRound(start);
 }
 function startRound(n) {
@@ -112,6 +125,17 @@ function startRound(n) {
   G.aliens = []; G.ep = []; G.items = []; G.pb = []; G.rk = [];
   G.capture = null; G.rescue = null;
   G.orbe = null; G.orbeT = CONFIG.orbe.firstDelay;
+  G.form = FORMATIONS[HG.formation] ? HG.formation : 'escuadra';   // una formación por ronda
+  G.gotAcc = [];   // accesorios recogidos en esta ronda
+  G.scrapRound = 0; G.moneyRound = { astros: 0, prismas: 0 };
+  // evento de ronda
+  G.ev = n >= CONFIG.events.from && Math.random() < CONFIG.events.chance ? pick(Object.keys(EVENTS)) : null;
+  G.windDir = Math.random() < 0.5 ? -1 : 1; G.windT = rand(6, 10);
+  if (G.p) { G.p.vx = 0; G.p.vy = 0; if (HG.ups.reparacion) heal(G.p, 10 * HG.ups.reparacion); }
+  // misión de ronda
+  const keys = Object.keys(MISSIONS).filter(k => k !== G.lastMission && (!MISSIONS[k].ok || MISSIONS[k].ok()));
+  const mk = pick(keys); G.lastMission = mk;
+  G.mission = { key: mk, prog: 0, done: false, failed: false, paid: 0 };
   for (const d of HG.drones) { d.charges = d.items.filter(k => k === 'escudo').length * CONFIG.drones.escudo.charges; d.fireT = 0; d.pulseT = CONFIG.drones.pulso.every; }
   G.towerWX = CONFIG.hero.scrollSpeed * G.r.scrollDur + 360;
   G.flagY = 26;
@@ -125,15 +149,17 @@ function startRound(n) {
   }
   const label = type === 'jefe' ? `Ronda ${n} · Pelea completa` : type === 'boss5' ? `Ronda ${n} · Ronda de jefe` : `Ronda ${n}`;
   const sub = type === 'jefe' ? `Pipo trae ${BOSS_POWERS[h.power].name}. Bájale la vida.` : 'Aguanta hasta que Pipo llegue a la torre';
-  G.banner = { t: CONFIG.round.introTime + 0.4, text: label, sub };
+  G.banner = { t: CONFIG.round.introTime + 0.4, text: label, sub: `Misión: ${MISSIONS[G.mission.key].desc}` + (G.ev ? ` · Evento: ${EVENTS[G.ev].name}` : '') };
   G.p.invulnT = Math.max(G.p.invulnT, 1);
 }
 
 /* ===== Puntos y efectos ===== */
-function addScore(n, x, y, color = '#fff') {
-  G.score += n;
+function addScore(n, x, y, color = '#fff', streak = false) {
+  const base = Math.round(n * (1 + fb('score')));
+  n = streak ? base * streakMult() : base;
+  G.score += n; G.lifePts += base;
   if (x !== undefined) G.texts.push({ x, y, text: '+' + n, life: 0.9, color });
-  while (G.score >= G.nextLife) { G.lives++; G.nextLife += CONFIG.ship.extraLifeEvery; G.texts.push({ x: W / 2, y: 520, text: '¡Nave extra!', life: 1.6, color: '#3ee07a' }); sfx(880, 0.3, 'triangle', 0.06, 1320); }
+  while (G.lifePts >= G.nextLife) { G.lives++; G.nextLife += CONFIG.ship.extraLifeEvery; G.texts.push({ x: W / 2, y: 520, text: '¡Nave extra!', life: 1.6, color: '#3ee07a' }); sfx(880, 0.3, 'triangle', 0.06, 1320); }
 }
 function burst(x, y, color, n = 14, sp = 160) {
   for (let i = 0; i < n; i++) { const a = Math.random() * 6.283, s = rand(sp * 0.3, sp); G.parts.push({ x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, life: rand(0.35, 0.8), color, size: rand(1.5, 3.5) }); }
@@ -141,9 +167,46 @@ function burst(x, y, color, n = 14, sp = 160) {
 function say(text, x, y, color = '#fff', life = 1.2) { G.texts.push({ x, y, text, life, color }); }
 
 /* ===== Nave ===== */
+// Fuerza del bono de formación: 0 a 1. Se activa desde CONFIG.drones.bonusMin drones.
+function formationPower() {
+  const ds = HG.drones; if (ds.length < CONFIG.drones.bonusMin) return 0;
+  return Math.min(1, ds.reduce((a, d) => a + (d.cls === 'iris' ? 1.5 : 1), 0) / CONFIG.drones.max);
+}
+function fb(key) {
+  const f = G && FORMATIONS[G.form]; if (!f || !f.bonus[key]) return 0;
+  return key === 'blockEvery' ? (formationPower() > 0 ? f.bonus[key] : 0) : f.bonus[key] * formationPower();
+}
+function it_value() { return CONFIG.money.astros.dropValue; }
+function gainMoney(kind, n, x = W / 2, y = BAND + 90) {
+  if (!n) return; HG[kind] += n; G.moneyRound[kind] += n; saveHangar();
+  say(`+${n} ${CONFIG.money[kind].name}`, x, y, CONFIG.money[kind].color, 1.4);
+}
+function maxHp() { return CONFIG.ship.hp + HG.ups.blindaje * 10; }
+function ev(key, def) { const E = G && G.ev && EVENTS[G.ev]; return E && E[key] !== undefined ? E[key] : def; }
+function streakMult() { const S = CONFIG.streak; let m = 1; S.steps.forEach((n, i) => { if (G.streak >= n) m = S.mults[i]; }); return m; }
+function resetStreak() { if (G.streak >= CONFIG.streak.steps[0]) say('Racha perdida', G.p.x, G.p.y - 60, '#ff8a8a'); G.streak = 0; }
+function gainScrap(n) { G.scrapRound = (G.scrapRound || 0) + n; HG.scrap += n; }
+function missionStat(stat, n = 1) {
+  const m = G.mission; if (!m || m.done || m.failed) return;
+  const M = MISSIONS[m.key];
+  if (M.stat === stat) {
+    m.prog = stat === 'maxMult' ? Math.max(m.prog, n) : m.prog + n;
+    if (m.prog >= M.goal) completeMission();
+  }
+  if (M.keep === stat && !m.failed) { m.failed = true; say(`Misión fallida: ${M.name}`, W / 2, BAND + 70, '#ff8a8a', 1.6); }
+}
+function completeMission() {
+  const m = G.mission, M = MISSIONS[m.key];
+  const MA = CONFIG.money.astros, MP = CONFIG.money.prismas;
+  m.done = true; m.paid = M.reward * (G.r.type === 'normal' ? 1 : MA.bossRoundMult);
+  say(`¡Misión cumplida!`, W / 2, BAND + 70, '#ffd23a', 2); sfx(700, 0.4, 'triangle', 0.06, 1400);
+  gainMoney('astros', m.paid, W / 2, BAND + 92);
+  HG.missionsDone++; if (HG.missionsDone % MP.everyMissions === 0) { m.prisma = true; gainMoney('prismas', 1, W / 2, BAND + 114); }
+  saveHangar();
+}
 function shipScale(p) { return p.bigT > 0 ? CONFIG.big.scale : 1; }
 function aliveShips() { const p = G.p; if (p.dead) return []; return p.ships.filter(s => s.alive).map(s => ({ s, x: p.x + s.off * shipScale(p), y: p.y })); }
-function heal(p, n) { for (const s of p.ships) if (s.alive) s.hp = Math.min(CONFIG.ship.hp, s.hp + n); }
+function heal(p, n) { for (const s of p.ships) if (s.alive) s.hp = Math.min(maxHp(), s.hp + n); }
 function shipColor(p) {
   if (p.starT > 0) return SHIP_COLORS.star;
   for (let i = p.order.length - 1; i >= 0; i--) { const k = p.order[i]; if (COLOR_POWERS[k].active(p)) return COLOR_POWERS[k].color; }
@@ -157,7 +220,8 @@ function damageShip(s, dmg) {
     if (p.shield === 0) { p.shieldBlinkT = CONFIG.powers.A.breakBlink; sfx(300, 0.3, 'sawtooth', 0.05, 90); }
     return;
   }
-  s.hp -= dmg; s.flash = 0.2; sfx(160, 0.12, 'sawtooth', 0.06, 80);
+  resetStreak(); if (G.r.phase === 'intense' || G.r.phase === 'boss') missionStat('hurtIntense');
+  s.hp -= dmg * (1 - fb('armor')); s.flash = 0.2; sfx(160, 0.12, 'sawtooth', 0.06, 80);
   if (s.hp <= 0) killShip(s);
 }
 function killShip(s) {
@@ -171,7 +235,7 @@ function killShip(s) {
 }
 function killAllShips() { for (const s of G.p.ships) if (s.alive) killShip(s); }
 function loseLife() {
-  const p = G.p; p.dead = true; p.respawnT = CONFIG.ship.respawnDelay;
+  const p = G.p; missionStat('livesLost'); resetStreak(); p.dead = true; p.respawnT = CONFIG.ship.respawnDelay;
   p.starT = 0; p.bigT = 0; p.robotT = 0; p.shield = 0; p.shieldBlinkT = 0; p.rockets = 0;
 }
 function respawn() {
@@ -271,7 +335,13 @@ function alienShoot(a) {
 function killAlien(a, byPlayer = true) {
   a.dead = true;
   const T = CONFIG.aliens.types[a.type];
-  if (byPlayer) addScore(a.state === 'form' ? T.pts : T.divePts, a.x, a.y, '#ffe08a');
+  if (byPlayer) {
+    G.streak++; const m = streakMult(); missionStat('maxMult', m);
+    addScore(a.state === 'form' ? T.pts : T.divePts, a.x, a.y, '#ffe08a', true);
+    missionStat('aliens'); if (a.type === 'comandante') { missionStat('cmd'); gainScrap(CONFIG.scrap.comandante); } else gainScrap(CONFIG.scrap.alien);
+    if (G.inRocket) { G.rocketHits++; }
+    if (Math.random() < CONFIG.money.astros.dropChance) G.items.push({ kind: 'astro', x: a.x, y: a.y, vx: rand(-15, 15), vy: -60, g: 160, maxV: CONFIG.drops.fallSpeed, t: 0 });
+  }
   burst(a.x, a.y, a.type === 'chispa' ? '#3df0ff' : a.type === 'medusa' ? '#ff5fb0' : '#7ae04a', 16, 170);
   sfx(220, 0.15, 'square', 0.04, 60);
   if (a.captive) { G.rescue = { x: a.x, y: a.y - 26, t: 0 }; say('¡Nave rescatada!', a.x, a.y - 40, '#3ee07a'); }
@@ -317,12 +387,13 @@ function updateRound(dt) {
     R.intT += dt;
     if (R.intT >= R.intenseDur) endRound(true);
   } else if (R.phase === 'boss') {
-    if (h.hp <= 0) { setPhase('escape'); h.vy = -60; say('¡Pipo escapó!', h.x, 140, '#ffd23a', 2); addScore(CONFIG.boss.defeatBonus, W / 2, 300, '#ffd23a'); sfx(400, 0.6, 'triangle', 0.06, 1200); }
+    if (h.hp <= 0) { setPhase('escape'); h.vy = -60; say('¡Pipo escapó!', h.x, 140, '#ffd23a', 2); addScore(CONFIG.boss.defeatBonus, W / 2, 300, '#ffd23a'); gainScrap(CONFIG.scrap.boss);
+      { const t = G.r.type === 'jefe' ? 'jefe' : 'boss5'; gainMoney('astros', CONFIG.money.astros[t], W / 2, 330); gainMoney('prismas', CONFIG.money.prismas[t], W / 2, 352); } sfx(400, 0.6, 'triangle', 0.06, 1200); }
   } else if (R.phase === 'escape') {
     if (R.t > 2.5) endRound(true);
   } else if (R.phase === 'clear') {
     if (R.t >= CONFIG.round.clearTime && !G.hangar) {
-      if (HG.drones.length || Object.values(HG.inv).some(v => v > 0)) openHangar(); else startRound(R.n + 1);
+      openHangar();
     }
   }
   if (!fighting) return;
@@ -355,36 +426,49 @@ function endRound(won) {
   setPhase('clear');
   for (const a of G.aliens) if (!a.dead) { a.state = 'leave'; if (a.captive) a.captive = false; }
   G.ep = G.ep.filter(e => e.kind !== 'tile');
-  G.reward = [];
+  G.reward = [...(G.gotAcc || [])];
   if (won && HG.drones.length) {
     for (const d of HG.drones) d.rounds++;
     for (let i = 0; i < CONFIG.drones.accessoryPerRound; i++) { const k = pick(Object.keys(ACCESSORIES)); HG.inv[k]++; G.reward.push(ACCESSORIES[k].name); }
     saveHangar();
   }
-  if (won) { addScore(CONFIG.score.roundClear); G.banner = { t: CONFIG.round.clearTime, text: `Ronda ${G.r.n} superada`, sub: `+${CONFIG.score.roundClear} puntos` }; }
+  if (won) {
+    const m = G.mission, M = m && MISSIONS[m.key];
+    if (M && M.keep && !m.failed && !m.done) completeMission();
+    gainScrap(CONFIG.scrap.roundClear); gainMoney('astros', CONFIG.money.astros.roundClear); saveHangar();
+    addScore(CONFIG.score.roundClear);
+    G.banner = { t: CONFIG.round.clearTime, text: `Ronda ${G.r.n} superada`, sub: m && m.done ? `Misión cumplida: +${m.paid} Astros` : `+${CONFIG.score.roundClear} puntos` };
+  }
 }
 
 function updatePlayer(dt) {
   const p = G.p, S = CONFIG.ship;
+  if (G.ev === 'viento') { G.windT -= dt; if (G.windT <= 0) { G.windDir *= -1; G.windT = rand(6, 10); say('El viento cambia', W / 2, 520, '#9fe8ff'); } }
   p.invulnT -= dt; p.shieldFlash -= dt; p.rocketT -= dt; p.fireT -= dt;
   if (p.shieldBlinkT > 0) p.shieldBlinkT -= dt;
   if (p.bigT > 0) p.bigT -= dt;
   if (p.starT > 0) p.starT -= dt;
-  if (p.robotT > 0) { p.robotT -= dt; p.robotA += dt * 3; heal(p, CONFIG.powers.V.healPerSec * dt); }
+  if (p.robotT > 0) { p.robotT -= dt; p.robotA += dt * 3; heal(p, CONFIG.powers.V.healPerSec * dt * (1 + fb('heal'))); }
   for (const s of p.ships) s.flash -= dt;
   if (p.dead) { p.respawnT -= dt; if (p.respawnT <= 0 && !G.over && !G.capture) respawn(); return; }
-  const sp = S.speed * (p.starT > 0 ? CONFIG.star.speedMult : 1);
+  const sp = S.speed * (p.starT > 0 ? CONFIG.star.speedMult : 1) * (1 + fb('speed')) * (1 + 0.05 * HG.ups.motor);
   let mx = (held('right') ? 1 : 0) - (held('left') ? 1 : 0), my = (held('down') ? 1 : 0) - (held('up') ? 1 : 0);
   if (pointer) { const tx = pointer.x, ty = pointer.y - 40; mx = clamp((tx - p.x) / 20, -1.4, 1.4); my = clamp((ty - p.y) / 20, -1.4, 1.4); }
-  p.x += mx * sp * dt; p.y += my * S.vSpeed * (p.starT > 0 ? CONFIG.star.speedMult : 1) * dt;
+  let wx = mx * sp, wy = my * S.vSpeed * (p.starT > 0 ? CONFIG.star.speedMult : 1) * (1 + 0.05 * HG.ups.motor);
+  // eventos de ronda sobre la nave
+  const glide = ev('glide', 0);
+  if (glide) { p.vx += (wx - p.vx) * Math.min(1, dt * glide); p.vy += (wy - p.vy) * Math.min(1, dt * glide); wx = p.vx; wy = p.vy; }
+  wx += ev('wind', 0) * G.windDir * 0.8; wy += ev('pull', 0);
+  const jit = ev('jitter', 0); if (jit && Math.random() < dt * 1.5) { p.x += rand(-1, 1) * jit * 0.25; p.y += rand(-1, 1) * jit * 0.12; }
+  p.x += wx * dt; p.y += wy * dt;
   const half = (p.ships.length > 1 ? S.dualGap / 2 : 0) * shipScale(p) + 16 * shipScale(p);
   p.x = clamp(p.x, half, W - half); p.y = clamp(p.y, S.minY, S.maxY);
   // disparo normal
   const ships = aliveShips(), limit = (S.maxBullets + (p.starT > 0 ? CONFIG.star.extraBullets : 0)) * ships.length;
   if ((CONFIG.autoFire || held('fire')) && p.fireT <= 0 && G.pb.filter(b => !b.laser).length + ships.length <= limit && G.r.phase !== 'clear') {
     const big = p.bigT > 0;
-    for (const sh of ships) G.pb.push({ x: sh.x, y: sh.y - 16 * shipScale(p), big, dmg: S.bulletDamage * (big ? CONFIG.big.damageMult : 1) });
-    p.fireT = S.fireCooldown * (p.starT > 0 ? CONFIG.star.fireMult : 1);
+    for (const sh of ships) G.pb.push({ x: sh.x, y: sh.y - 16 * shipScale(p), x0: sh.x, t: 0, big, dmg: S.bulletDamage * (big ? CONFIG.big.damageMult : 1) * ev('bulletDmg', 1) });
+    p.fireT = S.fireCooldown * (p.starT > 0 ? CONFIG.star.fireMult : 1) / Math.max(0.5, 1 + fb('fire')) / (1 + 0.05 * HG.ups.canon);
     if (G.t - lastShotSfx > 0.12) { sfx(1100, 0.05, 'square', 0.015, 700); lastShotSfx = G.t; }
   }
   // poderes de color
@@ -565,7 +649,7 @@ function updateAliens(dt) {
           if (sh.length === 1) {
             const w = A.beamWidth * (0.4 + 0.6 * ((sh[0].y - a.y) / (760 - a.y)));
             if (Math.abs(sh[0].x - a.x) < w) {
-              G.capture = { x: sh[0].x, y: sh[0].y, a, t: 0 };
+              G.capture = { x: sh[0].x, y: sh[0].y, a, t: 0 }; missionStat('captured');
               sh[0].s.alive = false; loseLife(); p.respawnT = 3.2;
               say('¡Nave capturada!', a.x, a.y + 40, '#ff5f5f', 1.6); sfx(800, 1, 'sine', 0.05, 200);
             }
@@ -615,7 +699,12 @@ function updateAliens(dt) {
 }
 
 function updateProjectiles(dt) {
-  for (const b of G.pb) { b.y -= CONFIG.ship.bulletSpeed * dt; if (b.y < -10) b.dead = true; }
+  const wind = ev('wind', 0) * (G.windDir || 1), fall = ev('fall', 1), zz = ev('zigzag', 0), bs = ev('bulletSpeed', 1);
+  for (const b of G.pb) {
+    b.y -= CONFIG.ship.bulletSpeed * bs * dt; b.x += wind * 0.6 * dt;
+    if (zz && !b.laser) { b.t = (b.t || 0) + dt; b.x += Math.cos(b.t * 14) * zz * dt * 2.2; }
+    if (b.y < -10 || b.x < -10 || b.x > W + 10) b.dead = true;
+  }
   const RC = CONFIG.powers.R;
   for (const k of G.rk) {
     k.y -= RC.speed * dt;
@@ -636,17 +725,18 @@ function updateProjectiles(dt) {
       if (e.life <= 0 || e.y < BAND - 20) e.dead = true;
     } else {
       if (e.kind === 'tile') e.vy += CONFIG.tiles.accel * dt;
-      e.x += e.vx * dt; e.y += e.vy * dt;
+      const m = e.kind === 'bullet' ? ev('enemyBullet', 1) : fall;
+      e.x += (e.vx * m + wind * 0.5) * dt; e.y += e.vy * m * dt;
       if (e.rot !== undefined) e.rot += (e.spin || 8) * dt;
       if (e.kind === 'shell' && (e.x < 10 || e.x > W - 10)) { e.vx = -e.vx; e.x = clamp(e.x, 10, W - 10); }
     }
     if (e.y > H + 40 || e.x < -40 || e.x > W + 40) e.dead = true;
   }
-  for (const it of G.items) { it.t += dt; it.vy = Math.min(it.maxV, it.vy + it.g * dt); it.y += it.vy * dt; it.x += (it.vx + Math.sin(it.t * 3) * 15) * dt; it.x = clamp(it.x, 12, W - 12); if (it.y > H + 20) it.dead = true; }
+  for (const it of G.items) { it.t += dt; it.vy = Math.min(it.maxV, it.vy + it.g * dt); it.y += it.vy * fall * dt; it.x += (it.vx + Math.sin(it.t * 3) * 15 + wind * 0.5) * dt; it.x = clamp(it.x, 12, W - 12); if (it.y > H + 20) it.dead = true; }
 }
 /* ===== Drones aliados y orbe ===== */
 function updateDrones(dt) {
-  const p = G.p, D = CONFIG.drones, n = HG.drones.length, F = FORMATIONS[HG.formation] || FORMATIONS.escuadra, sc = shipScale(p);
+  const p = G.p, D = CONFIG.drones, n = HG.drones.length, F = FORMATIONS[G.form] || FORMATIONS.escuadra, sc = shipScale(p);
   const live = !p.dead && G.r.phase !== 'clear' && G.r.phase !== 'intro';
   HG.drones.forEach((d, i) => {
     const o = F.pos(i, n, G.t), tx = clamp(p.x + o.x * sc, 8, W - 8), ty = clamp(p.y + o.y * sc, BAND + 34, H - 6);
@@ -661,6 +751,13 @@ function updateDrones(dt) {
     if (np) {
       d.pulseT = (d.pulseT ?? D.pulso.every) - dt * np;
       if (d.pulseT <= 0) { d.pulseT = D.pulso.every; d.pulse = 0.35; for (const e of G.ep) if (!e.dead && e.kind !== 'tile' && d2(d.x, d.y, e.x, e.y) < D.pulso.radius ** 2) { e.dead = true; burst(e.x, e.y, '#3ee07a', 4, 60); } }
+    }
+    const be = fb('blockEvery');
+    if (be) {
+      d.blockT = (d.blockT || 0) - dt;
+      if (d.blockT <= 0) for (const e of G.ep) {
+        if (!e.dead && e.kind !== 'tile' && d2(d.x, d.y, e.x, e.y) < (10 + e.r) ** 2) { e.dead = true; d.blockT = be; d.hitT = 0.2; burst(e.x, e.y, '#b48cff', 8, 90); sfx(620, 0.06, 'triangle', 0.04, 400); break; }
+      }
     }
     if (d.charges > 0) for (const e of G.ep) {
       if (!e.dead && e.kind !== 'tile' && d2(d.x, d.y, e.x, e.y) < (D.escudo.radius + e.r) ** 2) {
@@ -680,6 +777,7 @@ function spawnOrbe() {
 }
 function captureOrbe() {
   const o = G.orbe; if (!o || o.state !== 'fly') return;
+  missionStat('orbe'); if (HG.drones.length >= CONFIG.drones.max) gainMoney('prismas', CONFIG.money.prismas.orbeFull, o.x, o.y);
   o.state = 'fall'; o.ft = 0; o.sx = o.x; o.sy = o.y; o.curl = rand(-90, 90);
   say('¡Orbe derribado!', o.x, o.y - 20, '#3df0ff', 1.4); sfx(300, 0.6, 'square', 0.05, 1200);
 }
@@ -706,18 +804,22 @@ function joinDrone(x, y) {
   say(`¡Nuevo dron aliado! (${HG.drones.length}/${CONFIG.drones.max})`, W / 2, G.p.y - 60, '#3df0ff', 1.8); sfx(660, 0.4, 'triangle', 0.06, 1320);
 }
 function rocketBoom(x, y) {
-  const RC = CONFIG.powers.R, R2 = RC.radius ** 2;
-  G.booms.push({ x, y, t: 0, r: RC.radius }); sfx(80, 0.5, 'sawtooth', 0.08, 30);
+  const RC = CONFIG.powers.R, RAD = RC.radius * (1 + fb('rocket')), R2 = RAD ** 2;
+  G.rocketHits = 0;
+  G.booms.push({ x, y, t: 0, r: RAD }); sfx(80, 0.5, 'sawtooth', 0.08, 30);
   burst(x, y, '#ff7a1a', 30, 260); burst(x, y, '#ffd23a', 16, 180);
   for (const e of G.ep) if (!e.dead && d2(x, y, e.x, e.y) < R2 + e.r * e.r) {
-    e.dead = true;
-    if (e.kind === 'tile') addScore(CONFIG.tiles.pts, e.x, e.y, '#ffb066');
+    e.dead = true; G.rocketHits++;
+    if (e.kind === 'tile') { addScore(CONFIG.tiles.pts, e.x, e.y, '#ffb066'); missionStat('tiles'); gainScrap(CONFIG.scrap.tile); }
     else if (e.kind === 'shell' || e.kind === 'alien') addScore(100, e.x, e.y);
   }
+  G.inRocket = true;
   for (const a of G.aliens) if (!a.dead && a.state !== 'wait' && d2(x, y, a.x, a.y) < R2) damageAlien(a, RC.alienDamage);
-  if (G.orbe && G.orbe.state === 'fly' && d2(x, y, G.orbe.x, G.orbe.y) < (RC.radius + CONFIG.orbe.r) ** 2) captureOrbe();
+  G.inRocket = false;
+  if (G.orbe && G.orbe.state === 'fly' && d2(x, y, G.orbe.x, G.orbe.y) < (RAD + CONFIG.orbe.r) ** 2) captureOrbe();
   const h = G.h;
-  if (h.boss && G.r.phase === 'boss' && d2(x, y, h.x, h.y - 18 * h.scale) < (RC.radius + 20 * h.scale) ** 2) hurtHero(RC.heroDamage);
+  if (h.boss && G.r.phase === 'boss' && d2(x, y, h.x, h.y - 18 * h.scale) < (RAD + 20 * h.scale) ** 2) hurtHero(RC.heroDamage);
+  if (G.rocketHits) missionStat('rocketKills', G.rocketHits);
 }
 function hurtHero(dmg) {
   const h = G.h; h.hp = Math.max(0, h.hp - dmg); h.flash = 0.1;
@@ -743,7 +845,8 @@ function collide() {
       if (d2(b.x, b.y, e.x, e.y) < (e.r + br) ** 2) {
         b.dead = true;
         if (e.kind === 'tile') {
-          if (b.big) { e.hp -= 1; burst(e.x, e.y, '#c98b4a', 6, 80); if (e.hp <= 0) { e.dead = true; addScore(CONFIG.tiles.pts, e.x, e.y, '#ffb066'); burst(e.x, e.y, '#c98b4a', 20, 200); sfx(140, 0.2, 'square', 0.05, 60); } }
+          const td = b.big ? 1 : (b.laser ? 0 : fb('tileDmg'));
+          if (td > 0) { e.hp -= td; burst(e.x, e.y, '#c98b4a', 6, 80); if (e.hp <= 0) { e.dead = true; addScore(CONFIG.tiles.pts, e.x, e.y, '#ffb066'); missionStat('tiles'); gainScrap(CONFIG.scrap.tile); burst(e.x, e.y, '#c98b4a', 20, 200); sfx(140, 0.2, 'square', 0.05, 60); } }
           else sfx(1500, 0.03, 'square', 0.015);
         } else { e.hp -= b.dmg; if (e.hp <= 0) { e.dead = true; addScore(100, e.x, e.y); burst(e.x, e.y, '#c9a6ff', 10); } }
         break;
@@ -792,8 +895,8 @@ function collide() {
   for (const it of G.items) {
     if (it.dead) continue;
     for (const sh of ships) {
-      if (d2(it.x, it.y, sh.x, sh.y) < (12 + sR) ** 2) {
-        it.dead = true; ITEMS[it.kind].get(p); addScore(CONFIG.score.item);
+      if (d2(it.x, it.y, sh.x, sh.y) < ((12 + sR) * (1 + fb('pickup'))) ** 2) {
+        it.dead = true; ITEMS[it.kind].get(p); addScore(CONFIG.score.item); missionStat('items');
         say(ITEMS[it.kind].label, sh.x, sh.y - 34, '#ffe08a'); sfx(990, 0.15, 'triangle', 0.06, 1500);
         break;
       }
@@ -935,6 +1038,11 @@ function drawItem(it) {
   else if (it.kind === 'star') {
     ctx.globalAlpha = 0.35; ell(x, y - 12, 4, 12, '#ffd23a'); ctx.globalAlpha = 1;
     const p = 11 + b; poly([x, y - p, x + 3, y - 3, x + p, y, x + 3, y + 3, x, y + p, x - 3, y + 3, x - p, y, x - 3, y - 3], '#ffd23a'); circ(x, y, 3, '#fff');
+  } else if (it.kind === 'astro') {   // astro: rombo dorado pálido, sin letra
+    const r = 7 + b * 0.5; poly([x, y - r, x + r * 0.7, y, x, y + r, x - r * 0.7, y], CONFIG.money.astros.color); circ(x, y, 2, '#fff');
+  } else if (it.kind === 'prisma') {  // prisma: triángulo rosa que brilla
+    ctx.globalAlpha = 0.3 + 0.2 * Math.sin(it.t * 8); circ(x, y, 14, CONFIG.money.prismas.color); ctx.globalAlpha = 1;
+    poly([x, y - 11, x + 10, y + 7, x - 10, y + 7], CONFIG.money.prismas.color); ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5; ctx.stroke();
   } else if (it.kind === 'acc') {
     circ(x, y, 10, '#cfd8e6'); circ(x, y, 6, '#2a2f45');
     for (let i = 0; i < 6; i++) { const a = i * 1.047 + it.t * 2; circ(x + Math.cos(a) * 10, y + Math.sin(a) * 10, 2.6, '#cfd8e6'); }
@@ -1043,7 +1151,14 @@ function drawHud() {
   rect(0, BAND, W, 26, 'rgba(10,6,32,.55)');
   text(String(G.score).padStart(6, '0'), 10, BAND + 18, 15, '#fff', 'left');
   text(`Ronda ${R.n}`, W / 2, BAND + 18, 14, '#2ec4b6');
-  if (HG.drones.length) text(`Drones ${HG.drones.length}/${CONFIG.drones.max}`, 92, BAND + 18, 12, '#3df0ff', 'left', 700);
+  const sm = streakMult(); if (G.streak > 0) text(`${sm > 1 ? '×' + sm + ' ' : ''}racha ${G.streak}`, 84, BAND + 18, 12, sm > 1 ? '#ffd23a' : '#b9addb', 'left', 700);
+  // segunda fila: drones, evento y misión
+  rect(0, BAND + 26, W, 18, 'rgba(10,6,32,.4)');
+  if (HG.drones.length) text(`${HG.drones.length} drones · ${(FORMATIONS[G.form] || FORMATIONS.escuadra).name}${formationPower() ? ' ' + Math.round(formationPower() * 100) + '%' : ''}`, 6, BAND + 39, 11, '#3df0ff', 'left', 700);
+  if (G.ev) text(EVENTS[G.ev].name + (G.ev === 'viento' ? (G.windDir > 0 ? ' →' : ' ←') : ''), W / 2, BAND + 39, 11, '#9fe8ff', 'center', 700);
+  if (G.mission) { const m = G.mission, M = MISSIONS[m.key];
+    const st = m.done ? '✔' : m.failed ? '✘' : M.goal ? `${Math.min(m.prog, M.goal)}/${M.goal}` : '…';
+    text(`${M.name} ${st}`, W - 6, BAND + 39, 11, m.done ? '#3ee07a' : m.failed ? '#ff8a8a' : '#ffe08a', 'right', 700); }
   let right = '';
   if (R.phase === 'run') right = `${Math.ceil(R.scrollDur - R.runT + R.intenseDur)} s`;
   else if (R.phase === 'intense') right = `¡${Math.ceil(R.intenseDur - R.intT)} s!`;
@@ -1058,7 +1173,7 @@ function drawHud() {
   // abajo: vida, reservas, monedas, cohetes
   rect(0, H - 30, W, 30, 'rgba(10,6,32,.85)');
   const ships = p.dead ? [] : p.ships;
-  ships.forEach((s, i) => { bar(8, H - 24 + i * 10, 70, 7, s.hp / CONFIG.ship.hp, s.hp > 40 ? '#3ee07a' : '#ff5f5f'); });
+  ships.forEach((s, i) => { bar(8, H - 24 + i * 10, 70, 7, s.hp / maxHp(), s.hp > 40 ? '#3ee07a' : '#ff5f5f'); });
   for (let i = 0; i < Math.min(G.lives, 5); i++) drawShip(92 + i * 14, H - 15, 0.42, '#f2f2f8');
   if (G.lives > 5) text('+' + (G.lives - 5), 92 + 5 * 14, H - 10, 11, '#fff', 'left');
   // poderes guardados: una casilla por cada uno que puedes guardar
@@ -1107,12 +1222,29 @@ function startGame() {
   newGame(startAt); ov.hidden = true; hasFocus = true; try { cv.focus(); } catch (e) {}
 }
 playBtn.addEventListener('click', startGame);
+const hgBonus = document.getElementById('hgBonus'), hgUp = document.getElementById('hgUp'), hgShop = document.getElementById('hgShop');
 const hg = document.getElementById('hg'), hgInfo = document.getElementById('hgInfo'), hgForm = document.getElementById('hgForm'), hgList = document.getElementById('hgList'), hgInv = document.getElementById('hgInv');
 function renderHangar() {
   hgForm.innerHTML = Object.entries(FORMATIONS).map(([k, f]) => `<option value="${k}"${k === HG.formation ? ' selected' : ''}>${f.name}</option>`).join('');
-  const reward = G && G.reward && G.reward.length ? ` Ganaste: ${G.reward.join(', ')}.` : '';
-  hgInfo.textContent = `${HG.drones.length} de ${CONFIG.drones.max} drones. Se guardan en este navegador aunque pierdas.${reward}`;
-  hgInv.textContent = 'Inventario: ' + Object.keys(ACCESSORIES).map(k => `${ACCESSORIES[k].name} ×${HG.inv[k]}`).join(' · ');
+  const reward = G && G.reward && G.reward.length ? ` Esta ronda ganaste: ${G.reward.join(', ')}.` : '';
+  const m = G && G.mission, M = m && MISSIONS[m.key];
+  const mis = M ? ` Misión "${M.name}": ${m.done ? `cumplida, +${m.paid} Astros${m.prisma ? ' y 1 Prisma' : ''}` : 'no cumplida'}.` : '';
+  const mr = (G && G.moneyRound) || { astros: 0, prismas: 0 };
+  const nextP = CONFIG.money.prismas.everyMissions - HG.missionsDone % CONFIG.money.prismas.everyMissions;
+  hgInfo.innerHTML = `<b style="color:${CONFIG.money.astros.color}">◆ ${HG.astros} Astros</b> (+${mr.astros}) · <b style="color:${CONFIG.money.prismas.color}">▲ ${HG.prismas} Prismas</b> (+${mr.prismas}) · <b>Chatarra: ${HG.scrap}</b>${G && G.scrapRound ? ` (+${G.scrapRound})` : ''}.${mis} Te faltan ${nextP} misiones para el siguiente Prisma.<br>${HG.drones.length} de ${CONFIG.drones.max} drones. Todo se guarda en este navegador aunque pierdas.${reward}`;
+  hgUp.innerHTML = Object.entries(UPGRADES).map(([k, U]) => {
+    const lv = HG.ups[k], max = U.costs.length, cost = U.costs[lv];
+    const btn = lv >= max ? '<small>Nivel máximo</small>' : `<button type="button" data-up="${k}"${HG.scrap < cost ? ' disabled' : ''}>Mejorar · ${cost} chatarra</button>`;
+    return `<div class="dr"><b>${U.name} ${lv}/${max}</b><small>${U.desc}</small>${btn}</div>`;
+  }).join('');
+  const price = pr => Object.entries(pr).map(([k, v]) => `${v} ${CONFIG.money[k].name}`).join(' + ');
+  hgShop.textContent = Object.values(SHOP_ITEMS).map(it => `${it.name} (${price(it.price)}): ${it.desc}.`).join(' ') + ' La tienda abre próximamente; tus Astros y Prismas se guardan.';
+  renderBonus();
+  // total de cada accesorio = equipado en drones + libre en el inventario
+  const eq = {}; for (const k in ACCESSORIES) eq[k] = 0;
+  for (const d of HG.drones) for (const k of d.items) if (k && k in eq) eq[k]++;
+  hgInv.innerHTML = '<b>Tu equipo</b><br>' + Object.keys(ACCESSORIES).map(k =>
+    `<span style="color:${ACCESSORIES[k].color}">${ACCESSORIES[k].name}</span>: ${eq[k] + HG.inv[k]} en total · ${eq[k]} equipado${eq[k] === 1 ? '' : 's'} · ${HG.inv[k]} libre${HG.inv[k] === 1 ? '' : 's'}`).join('<br>');
   hgList.innerHTML = HG.drones.length ? HG.drones.map((d, i) => {
     const C = DRONE_CLASSES[d.cls], nx = C.next && DRONE_CLASSES[C.next];
     const slots = d.items.map((cur, sI) => `<select data-d="${i}" data-s="${sI}" aria-label="${C.name} ${i + 1}, accesorio ${sI + 1}"><option value="">Vacío</option>${Object.keys(ACCESSORIES).filter(k => k === cur || HG.inv[k] > 0).map(k => `<option value="${k}"${k === cur ? ' selected' : ''}>${ACCESSORIES[k].name}</option>`).join('')}</select>`).join('');
@@ -1120,9 +1252,13 @@ function renderHangar() {
     return `<div class="dr"><span class="orb" style="--c:${C.color}"></span><b>${C.name} ${i + 1}</b>${slots}${ev}</div>`;
   }).join('') : '<p>Aún no tienes drones. Derriba un orbe con un cohete para ganar uno.</p>';
 }
+function renderBonus() {
+  const f = FORMATIONS[HG.formation] || FORMATIONS.escuadra, pw = formationPower();
+  hgBonus.textContent = `${f.desc}. ` + (pw ? `Fuerza del bono: ${Math.round(pw * 100)}%.` : `Se activa con ${CONFIG.drones.bonusMin} drones.`);
+}
 function openHangar() { G.hangar = true; renderHangar(); hg.hidden = false; }
 function closeHangar() { if (!G || !G.hangar) return; hg.hidden = true; G.hangar = false; startRound(G.r.n + 1); try { cv.focus(); } catch (e) {} }
-hgForm.addEventListener('change', () => { if (FORMATIONS[hgForm.value]) { HG.formation = hgForm.value; saveHangar(); } });
+hgForm.addEventListener('change', () => { if (FORMATIONS[hgForm.value]) { HG.formation = hgForm.value; saveHangar(); renderBonus(); } });
 hgList.addEventListener('change', e => {
   const sel = e.target, d = HG.drones[+sel.dataset.d], sI = +sel.dataset.s;
   if (!d || !(sI >= 0 && sI < d.items.length)) return;
@@ -1138,6 +1274,15 @@ hgList.addEventListener('click', e => {
   if (!C || !C.next || d.rounds < CONFIG.drones.evolveRounds) return;
   d.cls = C.next; while (d.items.length < DRONE_CLASSES[d.cls].slots) d.items.push(null);
   saveHangar(); renderHangar(); sfx(500, 0.4, 'triangle', 0.06, 1500);
+});
+hgUp.addEventListener('click', e => {
+  const b = e.target.closest && e.target.closest('button[data-up]'); if (!b) return;
+  const k = b.dataset.up, U = UPGRADES[k]; if (!U) return;
+  const lv = HG.ups[k], cost = U.costs[lv];
+  if (cost === undefined || HG.scrap < cost) return;
+  HG.scrap -= cost; HG.ups[k]++; saveHangar();
+  if (k === 'blindaje' && G) for (const s of G.p.ships) if (s.alive) s.hp += 10;
+  renderHangar(); sfx(600, 0.3, 'triangle', 0.06, 1200);
 });
 document.getElementById('hgGo').addEventListener('click', closeHangar);
 let last = performance.now();

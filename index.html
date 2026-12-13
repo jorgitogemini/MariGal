@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Brinco Estelar</title>
+<meta name="claude:search" content="Brinco Estelar es un juego de disparos vertical para el navegador. Manejas una nave estelar abajo mientras un héroe saltarín recorre un nivel en la parte superior lanzando objetos, caparazones y bloques, y una flota de alienígenas ataca en formación. Incluye poderes de colores, escudo, cohetes, nave doble y rondas de jefe. Estilo arcade retro con personajes originales.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Silkscreen:wght@400;700&family=Rubik:wght@400;600;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="css/estilos.css">
@@ -28,9 +29,14 @@
 <div id="hg" hidden>
 <h2>Hangar</h2>
 <p id="hgInfo"></p>
-<label>Formación <select id="hgForm"></select></label>
+<label>Formación para la siguiente ronda <select id="hgForm"></select></label>
+<p id="hgBonus"></p>
 <div id="hgList" style="display:grid;gap:8px"></div>
 <p id="hgInv"></p>
+<h3 style="margin:4px 0 0">Mejoras con chatarra</h3>
+<div id="hgUp" style="display:grid;gap:6px"></div>
+<h3 style="margin:4px 0 0">Tienda</h3>
+<p id="hgShop"></p>
 <button class="go" id="hgGo">Continuar</button>
 </div>
 </div>
@@ -59,6 +65,16 @@
 <li>Al caer vuela hacia tu nave y se une como dron aliado. Máximo 8</li>
 <li>Tus drones se guardan en este navegador aunque pierdas</li>
 <li>Al final de cada ronda, en el hangar, equipas accesorios, eliges formación y evolucionas un dron a Iris (2 accesorios)</li>
+<li>Cada formación da un bono con un costo desde 2 drones. Juegas toda la ronda con la que elegiste</li>
+</ul></div>
+<div><h3>Progreso</h3><ul>
+<li>Cada ronda trae una misión. Si la cumples ganas Astros, y cada 5 misiones un Prisma</li>
+<li>Astros (rombo dorado): moneda común. Caen de algunos aliens y se ganan al pasar rondas</li>
+<li>Prismas (triángulo rosa): moneda exclusiva para equipo y mejoras premium. Salen de jefes y logros difíciles</li>
+<li>La tienda abre próximamente; tus monedas se guardan</li>
+<li>Derribar enemigos sin recibir daño sube tu racha y multiplica tus puntos hasta ×4</li>
+<li>Juntas chatarra al derribar cosas y la gastas en mejoras permanentes en el hangar</li>
+<li>Desde la ronda 3 puede tocar un evento: viento, gravedad pesada, ingravidez o tormenta de iones</li>
 </ul></div>
 <div><h3>Peligros</h3><ul>
 <li>Los bloques del piso que caen destruyen tus naves, aunque tengas escudo</li>
@@ -66,7 +82,7 @@
 <li>El Comandante usa un rayo para capturar tu nave. Derríbalo y la recuperas como nave doble</li>
 <li>Cada 5 rondas hay ronda de jefe; la 11, 21, 31… es pelea completa contra Pipo</li>
 </ul></div>
-<small>Todas las reglas y números están en el archivo js/config.js.</small>
+<small>Todas las reglas y números están en el objeto CONFIG al inicio del código.</small>
 </aside>
 </main>
 <script src="js/config.js"></script>
